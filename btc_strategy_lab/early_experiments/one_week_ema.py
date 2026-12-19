@@ -1,28 +1,29 @@
+import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
 from datetime import datetime, timedelta
 from alpaca.data.historical import StockHistoricalDataClient
 from alpaca.data.requests import StockBarsRequest
-from alpaca.data.timeframe import TimeFrame
+from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 # --- CONFIGURATION ---
-API_KEY = 'PKKLJUYCUE43S2UTPAPWUB7X4B'
-SECRET_KEY = 'AGdfhShyDhgrY9H8hhXCYdqh4185ehJMQHqEG2neLUEF'
-SYMBOL = 'SPY' # The S&P 500 ETF
-YEARS = 5
+API_KEY = os.getenv('ALPACA_API_KEY')
+SECRET_KEY = os.getenv('ALPACA_SECRET_KEY')
+SYMBOL = 'SPY' 
+DAYS_TO_TEST = 7
 
-
+# Initialize Alpaca Data Client
 data_client = StockHistoricalDataClient(API_KEY, SECRET_KEY)
 
-def get_historical_data(symbol, years):
-    """Fetches historical daily bars for the given symbol."""
+def get_historical_data(symbol, days):
+    """Fetches historical 5-minute bars for the given symbol."""
     end_date = datetime.now()
-    start_date = end_date - timedelta(days=years*365)
+    start_date = end_date - timedelta(days=days)
 
     request_params = StockBarsRequest(
         symbol_or_symbols=symbol,
-        timeframe=TimeFrame.Day,
+        timeframe=TimeFrame(5, TimeFrameUnit.Minute), # Changed to 5-Min Bars
         start=start_date,
         end=end_date
     )
@@ -36,21 +37,21 @@ def get_historical_data(symbol, years):
     return df
 
 def run_backtest():
-    print(f"Fetching {YEARS} years of historical data for {SYMBOL}...")
-    df = get_historical_data(SYMBOL, YEARS)
+    print(f"Fetching {DAYS_TO_TEST} days of 5-minute data for {SYMBOL}...")
+    df = get_historical_data(SYMBOL, DAYS_TO_TEST)
     
-    # 1. Calculate Simple Moving Averages
-    df['SMA_20'] = df['close'].rolling(window=20).mean()
-    df['SMA_50'] = df['close'].rolling(window=50).mean()
+    # 1. Calculate 9 and 21 Exponential Moving Averages (EMA)
+    df['EMA_9'] = df['close'].ewm(span=9, adjust=False).mean()
+    df['EMA_21'] = df['close'].ewm(span=21, adjust=False).mean()
     
     # 2. Generate Trading Signals (1 for Long, 0 for Cash)
-    df['Signal'] = np.where(df['SMA_20'] > df['SMA_50'], 1.0, 0.0)
+    df['Signal'] = np.where(df['EMA_9'] > df['EMA_21'], 1.0, 0.0)
     
-    # Locate the exact days the signal changes from 0 to 1 (Buy) or 1 to 0 (Sell)
+    # Locate the exact 5-min candles the signal changes
     df['Buy_Signal'] = (df['Signal'].diff() == 1)
     df['Sell_Signal'] = (df['Signal'].diff() == -1)
     
-    # 3. Calculate Returns
+    # 3. Calculate Returns per 5-minute candle
     df['Market_Return'] = df['close'].pct_change()
     df['Strategy_Return'] = df['Signal'].shift(1) * df['Market_Return']
     df = df.dropna()
@@ -59,37 +60,45 @@ def run_backtest():
     df['Cumulative_Market'] = (1 + df['Market_Return']).cumprod()
     df['Cumulative_Strategy'] = (1 + df['Strategy_Return']).cumprod()
     
+    # --- OUTPUT RESULTS ---
+    total_market_return = (df['Cumulative_Market'].iloc[-1] - 1) * 100
+    total_strategy_return = (df['Cumulative_Strategy'].iloc[-1] - 1) * 100
+    
+    print("\n--- INTRADAY BACKTEST RESULTS ---")
+    print(f"Buy and Hold S&P 500 Return:  {total_market_return:.2f}%")
+    print(f"9/21 EMA Strategy Return: {total_strategy_return:.2f}%")
+    
     # --- PLOTTING ---
-    # Create a figure with 2 subplots (Top: Price/Signals, Bottom: Returns)
     fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(14, 10), sharex=True)
     
-    # TOP PANEL: Price and Buy/Sell Markers
+    # TOP PANEL: Price and Signals
     ax1.plot(df.index, df['close'], label='SPY Price', color='black', alpha=0.4)
-    ax1.plot(df.index, df['SMA_20'], label='20-Day SMA', color='blue', alpha=0.6)
-    ax1.plot(df.index, df['SMA_50'], label='50-Day SMA', color='orange', alpha=0.6)
+    ax1.plot(df.index, df['EMA_9'], label='9-EMA (Fast)', color='blue', alpha=0.6)
+    ax1.plot(df.index, df['EMA_21'], label='21-EMA (Slow)', color='orange', alpha=0.6)
     
-    # Scatter plot for Buy (Green Up Triangle) and Sell (Red Down Triangle)
+    # Scatter plot for Buy and Sell
     ax1.scatter(df.index[df['Buy_Signal']], df['close'][df['Buy_Signal']], 
-                marker='^', color='green', s=120, label='Buy', zorder=5)
+                marker='^', color='green', s=80, label='Buy', zorder=5)
     ax1.scatter(df.index[df['Sell_Signal']], df['close'][df['Sell_Signal']], 
-                marker='v', color='red', s=120, label='Sell', zorder=5)
+                marker='v', color='red', s=80, label='Sell', zorder=5)
     
-    ax1.set_title(f'SPY Price and SMA Crossover Signals ({YEARS} Years)')
+    ax1.set_title(f'SPY 5-Minute Chart: 9/21 EMA Crossover ({DAYS_TO_TEST} Days)')
     ax1.set_ylabel('Price ($)')
     ax1.legend()
     ax1.grid(True)
     
     # BOTTOM PANEL: Cumulative Returns
     ax2.plot(df.index, df['Cumulative_Market'], label='Buy & Hold (SPY)', color='blue')
-    ax2.plot(df.index, df['Cumulative_Strategy'], label='SMA Strategy', color='orange')
+    ax2.plot(df.index, df['Cumulative_Strategy'], label='EMA Strategy', color='orange')
     ax2.set_title('Cumulative Returns')
-    ax2.set_xlabel('Date')
+    ax2.set_xlabel('Date & Time')
     ax2.set_ylabel('Return (1.0 = 0%)')
     ax2.legend()
     ax2.grid(True)
     
     plt.tight_layout()
-    plt.savefig('5_year SMA 20 50.png')
+    plt.savefig('intraday_backtest.png')
+    print("Chart saved as 'intraday_backtest.png'")
     plt.show()
 
 if __name__ == "__main__":

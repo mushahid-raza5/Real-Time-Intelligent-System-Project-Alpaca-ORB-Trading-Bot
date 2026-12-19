@@ -1,0 +1,8 @@
+pandas
+numpy
+matplotlib
+pytz
+python-dotenv
+alpaca-trade-api
+alpaca-py
+yfinance

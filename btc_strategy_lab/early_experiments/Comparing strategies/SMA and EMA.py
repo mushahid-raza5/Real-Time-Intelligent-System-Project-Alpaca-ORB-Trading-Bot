@@ -1,3 +1,4 @@
+import os
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
@@ -8,8 +9,8 @@ from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 
 # --- CONFIGURATION ---
 # IMPORTANT: Use environment variables for these in the future!
-API_KEY = 'PKKLJUYCUE43S2UTPAPWUB7X4B'
-SECRET_KEY = 'AGdfhShyDhgrY9H8hhXCYdqh4185ehJMQHqEG2neLUEF'
+API_KEY = os.getenv('ALPACA_API_KEY')
+SECRET_KEY = os.getenv('ALPACA_SECRET_KEY')
 SYMBOL = 'BTC/USD' # CHANGED to Crypto Pair
 DAYS_TO_TEST = 7
 
